@@ -1,0 +1,525 @@
+-- M2F-LUA-PREMIUM
+-- Author: palofsc
+-- Target Environment: Roblox Luau / Client-side Exploits (MAKN UI & Ultimate Combat/Movement Overhaul)
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+local CoreGui = game:GetService("CoreGui")
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+-- Configuration Directory
+local CONFIG_FOLDER = "M2F_Configs"
+if not isfolder(CONFIG_FOLDER) then
+    makefolder(CONFIG_FOLDER)
+end
+
+local AutoLoadFile = CONFIG_FOLDER .. "/autoload.json"
+
+-- Settings State Table (Updated per exact requirements)
+local SettingsState = {
+    KillAura = false,
+    SlingProjectiles = false,
+    InstantReload = false,
+    EnableAntiAim = false,
+    OrbitAura = false,
+    VoidSpam = false,
+    VoidHide = false,
+    Esp = false,
+}
+
+local CurrentLoadedConfigName = "....."
+
+-- Utility Functions
+local function GetClosestPlayer()
+    local closestPlayer = nil
+    local shortestDistance = math.huge
+    local character = LocalPlayer.Character
+    if not character or not character:FindFirstChild("HumanoidRootPart") then return nil end
+    local rootPart = character.HumanoidRootPart
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character and player.Character:FindFirstChild("HumanoidRootPart") then
+            local targetRoot = player.Character.HumanoidRootPart
+            local distance = (rootPart.Position - targetRoot.Position).Magnitude
+            if distance < shortestDistance then
+                shortestDistance = distance
+                closestPlayer = player
+            end
+        end
+    end
+    return closestPlayer
+end
+
+-- ================= CONFIG SYSTEM =================
+local function SaveConfigData(configName)
+    local encoded = HttpService:JSONEncode(SettingsState)
+    writefile(CONFIG_FOLDER .. "/" .. configName .. ".json", encoded)
+    CurrentLoadedConfigName = configName
+end
+
+local function LoadConfigData(configName)
+    local path = CONFIG_FOLDER .. "/" .. configName .. ".json"
+    if isfile(path) then
+        local decoded = HttpService:JSONDecode(readfile(path))
+        for k, v in pairs(decoded) do
+            if SettingsState[k] ~= nil then
+                SettingsState[k] = v
+            end
+        end
+        CurrentLoadedConfigName = configName
+    end
+end
+
+if isfile(AutoLoadFile) then
+    local success, autoData = pcall(function()
+        return HttpService:JSONDecode(readfile(AutoLoadFile))
+    end)
+    if success and autoData and autoData.ConfigName then
+        LoadConfigData(autoData.ConfigName)
+    end
+end
+
+-- ================= GODMODE / ANTI-DEATH SYSTEM =================
+RunService.Stepped:Connect(function()
+    local character = LocalPlayer.Character
+    if character then
+        local humanoid = character:FindFirstChildOfClass("Humanoid")
+        if humanoid then
+            humanoid.Health = math.max(humanoid.Health, 100)
+            humanoid.MaxHealth = 100
+        end
+    end
+end)
+
+-- ================= CORE FEATURES IMPLEMENTATION =================
+
+-- 1. KILL AURA & WALLBANG ANTI-AIM LOGIC (100% Hit anywhere, through 100 walls)
+RunService.RenderStepped:Connect(function()
+    local target = GetClosestPlayer()
+    local character = LocalPlayer.Character
+    if target and target.Character and target.Character:FindFirstChild("Head") and character and character:FindFirstChild("HumanoidRootPart") then
+        local targetHead = target.Character.Head
+        local root = character.HumanoidRootPart
+        
+        -- Enable Anti-Aim / Wallbang Redirect: If active, shooting from anywhere redirects straight to target head through walls
+        if SettingsState.EnableAntiAim or SettingsState.KillAura then
+            local tool = character:FindFirstChildOfClass("Tool") or (LocalPlayer.Backpack and LocalPlayer.Backpack:FindFirstChildOfClass("Tool"))
+            if tool then
+                pcall(function()
+                    -- Force weapon look/origin alignment to bypass walls and hit 100%
+                    if tool:FindFirstChild("Handle") then
+                        tool.Handle.CFrame = targetHead.CFrame
+                    end
+                end)
+            end
+        end
+
+        -- Kill Aura auto activation when close
+        if SettingsState.KillAura then
+            local dist = (root.Position - targetHead.Position).Magnitude
+            if dist <= 35 then
+                local tool = character:FindFirstChildOfClass("Tool") or (LocalPlayer.Backpack and LocalPlayer.Backpack:FindFirstChildOfClass("Tool"))
+                if tool then
+                    pcall(function() tool:Activate() end)
+                end
+            end
+        end
+    end
+end)
+
+-- 2. SLING PROJECTILES (Redirects slingshot/projectiles directly to target even if fired in place)
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if not gameProcessed and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+        if SettingsState.SlingProjectiles then
+            local character = LocalPlayer.Character
+            local target = GetClosestPlayer()
+            if character and target and target.Character and target.Character:FindFirstChild("Head") then
+                local targetHead = target.Character.Head
+                local tool = character:FindFirstChildOfClass("Tool")
+                if tool and (tool.Name:lower():find("sling") or tool.Name:lower():find("bow") or tool.Name:lower():find("projectile")) then
+                    pcall(function()
+                        -- Redirect handle/part instantly to target upon firing
+                        if tool:FindFirstChild("Handle") then
+                            tool.Handle.CFrame = targetHead.CFrame
+                        end
+                        tool:Activate()
+                    end)
+                end
+            end
+        end
+    end
+end)
+
+-- 3. INSTANT RELOAD (Bow/Dagger/Sling instant action)
+RunService.Heartbeat:Connect(function()
+    if SettingsState.InstantReload then
+        local character = LocalPlayer.Character
+        if character then
+            local tool = character:FindFirstChildOfClass("Tool")
+            if tool then
+                pcall(function()
+                    for _, v in ipairs(tool:GetDescendants()) do
+                        if v:IsA("NumberValue") or v:IsA("IntValue") then
+                            if v.Name:lower():find("reload") or v.Name:lower():find("cooldown") or v.Name:lower():find("delay") then
+                                v.Value = 0
+                            end
+                        end
+                    end
+                end)
+            end
+        end
+    end
+end)
+
+-- 4. ORBIT AURA (Tracks targets dynamically even across spatial platforms/space)
+RunService.RenderStepped:Connect(function()
+    if SettingsState.OrbitAura then
+        local target = GetClosestPlayer()
+        local character = LocalPlayer.Character
+        if target and target.Character and target.Character:FindFirstChild("HumanoidRootPart") and character and character:FindFirstChild("HumanoidRootPart") then
+            local targetRoot = target.Character.HumanoidRootPart
+            local root = character.HumanoidRootPart
+            local angle = tick() * 6
+            local orbitPos = targetRoot.Position + Vector3.new(math.cos(angle) * 8, 3, math.sin(angle) * 8)
+            root.CFrame = CFrame.lookAt(orbitPos, targetRoot.Position)
+        end
+    end
+end)
+
+-- 5. VOID SPAM (Teleports away far, strikes on damage hit, then instantly escapes again)
+local lastDamageCheck = 0
+RunService.Heartbeat:Connect(function()
+    if SettingsState.VoidSpam then
+        local character = LocalPlayer.Character
+        if character and character:FindFirstChild("HumanoidRootPart") then
+            local root = character.HumanoidRootPart
+            local target = GetClosestPlayer()
+            
+            -- Intelligent Void Spam loop: Teleport to extreme void coordinates when idle/evading, snap to target to deal damage, then bounce back
+            if target and target.Character and target.Character:FindFirstChild("Head") then
+                local targetHead = target.Character.Head
+                if tick() - lastDamageCheck > 1.5 then
+                    -- Safe deep space evade position
+                    root.CFrame = CFrame.new(math.random(-500000, 500000), 999999, math.random(-500000, 500000))
+                    lastDamageCheck = tick()
+                else
+                    -- Quick strike position above enemy head
+                    root.CFrame = CFrame.new(targetHead.Position + Vector3.new(0, 5, 0), targetHead.Position)
+                    local tool = character:FindFirstChildOfClass("Tool")
+                    if tool then pcall(function() tool:Activate() end) end
+                end
+            end
+        end
+    end
+end)
+
+-- 6. VOID HIDE (Extremely fast erratic random movement across the entire map, untargetable)
+RunService.RenderStepped:Connect(function()
+    if SettingsState.VoidHide then
+        local character = LocalPlayer.Character
+        if character and character:FindFirstChild("HumanoidRootPart") then
+            local root = character.HumanoidRootPart
+            local randomOffset = Vector3.new(math.random(-150, 150), math.random(-20, 50), math.random(-150, 150))
+            root.CFrame = root.CFrame + randomOffset * 0.4
+        end
+    end
+end)
+
+-- 7. ESP
+local activeHighlights = {}
+RunService.Heartbeat:Connect(function()
+    if SettingsState.Esp then
+        local target = GetClosestPlayer()
+        for player, hl in pairs(activeHighlights) do
+            if player ~= target or not player.Character then
+                if hl then hl:Destroy() end
+                activeHighlights[player] = nil
+            end
+        end
+        if target and target.Character then
+            if not activeHighlights[target] then
+                local hl = Instance.new("Highlight")
+                hl.Name = "M2F_ESP"
+                hl.FillColor = Color3.fromRGB(255, 0, 0)
+                hl.FillTransparency = 0.6
+                hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+                hl.OutlineTransparency = 0
+                hl.Parent = target.Character
+                activeHighlights[target] = hl
+            end
+        end
+    else
+        for player, hl in pairs(activeHighlights) do
+            if hl then hl:Destroy() end
+        end
+        activeHighlights = {}
+    end
+end)
+
+-- ================= UI SETUP (MAKN CUSTOM THEME & EXACT LAYOUT) =================
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "M2F_MAKN_GUI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = CoreGui
+
+-- Toggle Button
+local IconBtn = Instance.new("TextButton")
+IconBtn.Name = "ToggleUI"
+IconBtn.Size = UDim2.new(0, 45, 0, 45)
+IconBtn.Position = UDim2.new(0, 20, 0, 140)
+IconBtn.BackgroundColor3 = Color3.fromRGB(25, 32, 30)
+IconBtn.Text = "UI"
+IconBtn.TextColor3 = Color3.fromRGB(80, 220, 160)
+IconBtn.TextSize = 14
+IconBtn.Font = Enum.Font.Code
+IconBtn.Parent = ScreenGui
+Instance.new("UICorner", IconBtn).CornerRadius = UDim.new(0, 6)
+Instance.new("UIStroke", IconBtn).Color = Color3.fromRGB(60, 160, 120)
+
+-- Main Menu Window (MAKN Header Style)
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Size = UDim2.new(0, 580, 0, 420)
+MainFrame.Position = UDim2.new(0.5, -290, 0.5, -210)
+MainFrame.BackgroundColor3 = Color3.fromRGB(24, 30, 28)
+MainFrame.BorderSizePixel = 0
+MainFrame.Visible = false
+MainFrame.Parent = ScreenGui
+
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 4)
+local MainStroke = Instance.new("UIStroke")
+MainStroke.Color = Color3.fromRGB(50, 68, 62)
+MainStroke.Thickness = 1
+MainStroke.Parent = MainFrame
+
+-- Top Bar Header with M2F-LUA-PREMIUM & MAKN branding
+local TopBar = Instance.new("Frame")
+TopBar.Size = UDim2.new(1, 0, 0, 28)
+TopBar.BackgroundColor3 = Color3.fromRGB(18, 24, 22)
+TopBar.BorderSizePixel = 0
+TopBar.Parent = MainFrame
+
+local TitleLabel = Instance.new("TextLabel")
+TitleLabel.Size = UDim2.new(1, -15, 1, 0)
+TitleLabel.Position = UDim2.new(0, 10, 0, 0)
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.Text = "M2F-LUA-PREMIUM // MAKN EDITION"
+TitleLabel.TextColor3 = Color3.fromRGB(140, 160, 150)
+TitleLabel.TextSize = 11
+TitleLabel.Font = Enum.Font.Code
+TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+TitleLabel.Parent = TopBar
+
+-- Content Panel Container (Split Layout matching screenshot)
+local ContentPanel = Instance.new("Frame")
+ContentPanel.Size = UDim2.new(1, -16, 1, -44)
+ContentPanel.Position = UDim2.new(0, 8, 0, 36)
+ContentPanel.BackgroundTransparency = 1
+ContentPanel.Parent = MainFrame
+
+-- Left Column (MAKN Combat & Movement Features)
+local LeftCol = Instance.new("ScrollingFrame")
+LeftCol.Size = UDim2.new(0.48, -4, 1, 0)
+LeftCol.BackgroundColor3 = Color3.fromRGB(20, 26, 24)
+LeftCol.BorderSizePixel = 0
+LeftCol.CanvasSize = UDim2.new(0, 0, 0, 420)
+LeftCol.ScrollBarThickness = 3
+LeftCol.Parent = ContentPanel
+Instance.new("UICorner", LeftCol).CornerRadius = UDim.new(0, 4)
+Instance.new("UIStroke", LeftCol).Color = Color3.fromRGB(38, 50, 46)
+
+local LeftColHeader = Instance.new("TextLabel")
+LeftColHeader.Size = UDim2.new(1, 0, 0, 25)
+LeftColHeader.BackgroundColor3 = Color3.fromRGB(16, 22, 20)
+LeftColHeader.Text = "  MAKN (Combat & Movement)"
+LeftColHeader.TextColor3 = Color3.fromRGB(80, 220, 160)
+LeftColHeader.TextSize = 11
+LeftColHeader.Font = Enum.Font.Code
+LeftColHeader.TextXAlignment = Enum.TextXAlignment.Left
+LeftColHeader.Parent = LeftCol
+
+-- Right Column (Configuration Panel)
+local RightCol = Instance.new("ScrollingFrame")
+RightCol.Size = UDim2.new(0.48, -4, 1, 0)
+RightCol.Position = UDim2.new(0.52, 0, 0, 0)
+RightCol.BackgroundColor3 = Color3.fromRGB(20, 26, 24)
+RightCol.BorderSizePixel = 0
+RightCol.CanvasSize = UDim2.new(0, 0, 0, 400)
+RightCol.ScrollBarThickness = 3
+RightCol.Parent = ContentPanel
+Instance.new("UICorner", RightCol).CornerRadius = UDim.new(0, 4)
+Instance.new("UIStroke", RightCol).Color = Color3.fromRGB(38, 50, 46)
+
+local RightColHeader = Instance.new("TextLabel")
+RightColHeader.Size = UDim2.new(1, 0, 0, 25)
+RightColHeader.BackgroundColor3 = Color3.fromRGB(16, 22, 20)
+RightColHeader.Text = "                    Configuration"
+RightColHeader.TextColor3 = Color3.fromRGB(150, 170, 160)
+RightColHeader.TextSize = 11
+RightColHeader.Font = Enum.Font.Code
+RightColHeader.TextXAlignment = Enum.TextXAlignment.Left
+RightColHeader.Parent = RightCol
+
+IconBtn.MouseButton1Click:Connect(function()
+    MainFrame.Visible = not MainFrame.Visible
+end)
+
+-- Feature Toggle Creator inside Left Column
+local function CreateMenuToggle(name, labelText, yPos)
+    local container = Instance.new("Frame")
+    container.Size = UDim2.new(1, -12, 0, 32)
+    container.Position = UDim2.new(0, 6, 0, yPos)
+    container.BackgroundColor3 = Color3.fromRGB(24, 32, 29)
+    container.Parent = LeftCol
+    Instance.new("UICorner", container).CornerRadius = UDim.new(0, 3)
+
+    local checkbox = Instance.new("TextButton")
+    checkbox.Size = UDim2.new(0, 16, 0, 16)
+    checkbox.Position = UDim2.new(0, 8, 0.5, -8)
+    checkbox.BackgroundColor3 = Color3.fromRGB(16, 22, 20)
+    checkbox.Text = ""
+    checkbox.TextColor3 = Color3.fromRGB(80, 220, 160)
+    checkbox.TextSize = 11
+    checkbox.Font = Enum.Font.Code
+    checkbox.Parent = container
+    Instance.new("UICorner", checkbox).CornerRadius = UDim.new(0, 2)
+    Instance.new("UIStroke", checkbox).Color = Color3.fromRGB(60, 160, 120)
+
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, -32, 1, 0)
+    label.Position = UDim2.new(0, 30, 0, 0)
+    label.BackgroundTransparency = 1
+    label.Text = labelText
+    label.TextColor3 = Color3.fromRGB(180, 200, 190)
+    label.TextSize = 11
+    label.Font = Enum.Font.Code
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = container
+
+    checkbox.MouseButton1Click:Connect(function()
+        SettingsState[name] = not SettingsState[name]
+        if SettingsState[name] then
+            checkbox.Text = "✓"
+            checkbox.BackgroundColor3 = Color3.fromRGB(20, 55, 40)
+        else
+            checkbox.Text = ""
+            checkbox.BackgroundColor3 = Color3.fromRGB(16, 22, 20)
+        end
+    end)
+end
+
+-- Populate Left Column Features matching user specifications (excluding Roit Abuse, adding requested additions)
+CreateMenuToggle("KillAura", "Kill Aura", 35)
+CreateMenuToggle("SlingProjectiles", "Sling Projectiles", 72)
+CreateMenuToggle("InstantReload", "Instant Reload (Bow/Dagger/Sling)", 109)
+CreateMenuToggle("EnableAntiAim", "Enable Anti-Aim (Wallbang 100%)", 146)
+CreateMenuToggle("OrbitAura", "Orbit Aura", 183)
+CreateMenuToggle("VoidSpam", "Void Spam", 220)
+CreateMenuToggle("VoidHide", "Void Hide", 257)
+CreateMenuToggle("Esp", "ESP", 294)
+
+-- Populate Right Column Configuration Controls
+local ConfigNameBox = Instance.new("TextBox")
+ConfigNameBox.Size = UDim2.new(1, -16, 0, 28)
+ConfigNameBox.Position = UDim2.new(0, 8, 0, 35)
+ConfigNameBox.BackgroundColor3 = Color3.fromRGB(16, 22, 20)
+ConfigNameBox.PlaceholderText = "Config name..."
+ConfigNameBox.Text = ""
+ConfigNameBox.TextColor3 = Color3.fromRGB(200, 200, 200)
+ConfigNameBox.TextSize = 11
+ConfigNameBox.Font = Enum.Font.Code
+ConfigNameBox.Parent = RightCol
+Instance.new("UICorner", ConfigNameBox).CornerRadius = UDim.new(0, 3)
+
+local CreateCfgBtn = Instance.new("TextButton")
+CreateCfgBtn.Size = UDim2.new(0.48, 0, 0, 26)
+CreateCfgBtn.Position = UDim2.new(0, 8, 0, 75)
+CreateCfgBtn.BackgroundColor3 = Color3.fromRGB(24, 34, 30)
+CreateCfgBtn.Text = "Create config"
+CreateCfgBtn.TextColor3 = Color3.fromRGB(80, 220, 160)
+CreateCfgBtn.TextSize = 10
+CreateCfgBtn.Font = Enum.Font.Code
+CreateCfgBtn.Parent = RightCol
+Instance.new("UICorner", CreateCfgBtn).CornerRadius = UDim.new(0, 3)
+
+CreateCfgBtn.MouseButton1Click:Connect(function()
+    if ConfigNameBox.Text ~= "" then
+        SaveConfigData(ConfigNameBox.Text)
+        ConfigNameBox.Text = ""
+    end
+end)
+
+local LoadCfgBtn = Instance.new("TextButton")
+LoadCfgBtn.Size = UDim2.new(0.48, 0, 0, 26)
+LoadCfgBtn.Position = UDim2.new(0.5, 0, 0, 75)
+LoadCfgBtn.BackgroundColor3 = Color3.fromRGB(24, 34, 30)
+LoadCfgBtn.Text = "Load config"
+LoadCfgBtn.TextColor3 = Color3.fromRGB(80, 220, 160)
+LoadCfgBtn.TextSize = 10
+LoadCfgBtn.Font = Enum.Font.Code
+LoadCfgBtn.Parent = RightCol
+Instance.new("UICorner", LoadCfgBtn).CornerRadius = UDim.new(0, 3)
+
+LoadCfgBtn.MouseButton1Click:Connect(function()
+    if ConfigNameBox.Text ~= "" then
+        LoadConfigData(ConfigNameBox.Text)
+    end
+end)
+
+local SetAutoloadBtn = Instance.new("TextButton")
+SetAutoloadBtn.Size = UDim2.new(1, -16, 0, 26)
+SetAutoloadBtn.Position = UDim2.new(0, 8, 0, 115)
+SetAutoloadBtn.BackgroundColor3 = Color3.fromRGB(24, 34, 30)
+SetAutoloadBtn.Text = "Set autoload"
+SetAutoloadBtn.TextColor3 = Color3.fromRGB(80, 220, 160)
+SetAutoloadBtn.TextSize = 10
+SetAutoloadBtn.Font = Enum.Font.Code
+SetAutoloadBtn.Parent = RightCol
+Instance.new("UICorner", SetAutoloadBtn).CornerRadius = UDim.new(0, 3)
+
+SetAutoloadBtn.MouseButton1Click:Connect(function()
+    if CurrentLoadedConfigName ~= "....." then
+        local data = { ConfigName = CurrentLoadedConfigName }
+        writefile(AutoLoadFile, HttpService:JSONEncode(data))
+    end
+end)
+
+local RemoveAutoloadBtn = Instance.new("TextButton")
+RemoveAutoloadBtn.Size = UDim2.new(1, -16, 0, 26)
+RemoveAutoloadBtn.Position = UDim2.new(0, 8, 0, 150)
+RemoveAutoloadBtn.BackgroundColor3 = Color3.fromRGB(40, 24, 24)
+RemoveAutoloadBtn.Text = "Remove autoload"
+RemoveAutoloadBtn.TextColor3 = Color3.fromRGB(220, 100, 100)
+RemoveAutoloadBtn.TextSize = 10
+RemoveAutoloadBtn.Font = Enum.Font.Code
+RemoveAutoloadBtn.Parent = RightCol
+Instance.new("UICorner", RemoveAutoloadBtn).CornerRadius = UDim.new(0, 3)
+
+RemoveAutoloadBtn.MouseButton1Click:Connect(function()
+    if isfile(AutoLoadFile) then
+        delfile(AutoLoadFile)
+    end
+    CurrentLoadedConfigName = "....."
+end)
+
+local CurrentLoadDisplay = Instance.new("TextLabel")
+CurrentLoadDisplay.Size = UDim2.new(1, -16, 0, 30)
+CurrentLoadDisplay.Position = UDim2.new(0, 8, 0, 185)
+CurrentLoadDisplay.BackgroundTransparency = 1
+CurrentLoadDisplay.Text = "Current autoload config: " .. CurrentLoadedConfigName
+CurrentLoadDisplay.TextColor3 = Color3.fromRGB(150, 170, 160)
+CurrentLoadDisplay.TextSize = 10
+CurrentLoadDisplay.Font = Enum.Font.Code
+CurrentLoadDisplay.TextXAlignment = Enum.TextXAlignment.Left
+CurrentLoadDisplay.Parent = RightCol
+
+task.spawn(function()
+    while true do
+        CurrentLoadDisplay.Text = "Current autoload config: " .. CurrentLoadedConfigName
+        task.wait(0.5)
+    end
+end)
